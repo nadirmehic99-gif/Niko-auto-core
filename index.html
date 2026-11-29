@@ -382,30 +382,47 @@ async function loadExcel(force = false){
 
     const ab = await res.arrayBuffer();
     const wb = XLSX.read(ab, {type:"array", cellDates:false});
-    const ws = wb.Sheets[wb.SheetNames[0]];
-    const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:false, defval:""});
-
     const nextRows = [];
     const nextExactMap = new Map();
-    // Live Market Price: header on row 1; data begins on row 2.
-    // A: code, B: price, C-E: estimated Pt/Pd/Rh troy ounces.
-    if (!rows.length || ["Code", "Current_Price", "Pt_toz_Est", "Pd_toz_Est", "Rh_toz_Est"].some((h,i) => String(rows[0][i] ?? "").trim() !== h)) {
-      throw new Error("Unexpected price catalogue format. Use the five-column Live Market Price export.");
-    }
-    for(let r = 1; r < rows.length; r++){
-      const row = rows[r] || [];
-      const code = String(row[0] ?? "").trim();
-      const price = String(row[1] ?? "").trim();
-      const ptOz = Number(String(row[2] ?? "").replace(/,/g,"")) || 0;
-      const pdOz = Number(String(row[3] ?? "").replace(/,/g,"")) || 0;
-      const rhOz = Number(String(row[4] ?? "").replace(/,/g,"")) || 0;
-      if(code && price && code.toLowerCase() !== "serial code"){
-        const normCode = norm(code);
-        const item = {code, price, normCode, ptOz, pdOz, rhOz};
-        nextRows.push(item);
-        if(!nextExactMap.has(normCode)) nextExactMap.set(normCode, item);
+    // Recognize the original workbook or clean export by its column names.
+    const headerKey = v => String(v ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const findHeader = (keys, aliases) => keys.findIndex(k => aliases.includes(k));
+    let catalogue = null;
+    for(const name of wb.SheetNames){
+      const ws = wb.Sheets[name];
+      const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:"", blankrows:true});
+      for(let h = 0; h < Math.min(rows.length, 40); h++){
+        const keys = rows[h].map(headerKey);
+        const codeCol = findHeader(keys, ["code", "serialcode", "serialnumber", "serial"]);
+        const priceCol = findHeader(keys, ["currentprice", "price", "livevalue", "liveprice"]);
+        const ptCol = findHeader(keys, ["pttozest", "pttoz", "ptoz", "ptozest"]);
+        const pdCol = findHeader(keys, ["pdtozest", "pdtoz", "pdoz", "pdozest"]);
+        const rhCol = findHeader(keys, ["rhtozest", "rhtoz", "rhoz", "rhozest"]);
+        if([codeCol,priceCol,ptCol,pdCol,rhCol].every(i => i >= 0)){
+          catalogue = {rows,h,codeCol,priceCol,ptCol,pdCol,rhCol};
+          break;
+        }
       }
+      if(catalogue) break;
     }
+    if(!catalogue) throw new Error("Price columns not found in Live_Market_Price.xlsx.");
+    const {rows,h,codeCol,priceCol,ptCol,pdCol,rhCol} = catalogue;
+    const numeric = v => Number(String(v ?? "").replace(/[$, ]/g, ""));
+    for(let r = h+1; r < rows.length; r++){
+      const row = rows[r] || [];
+      const code = String(row[codeCol] ?? "").trim();
+      const priceText = String(row[priceCol] ?? "").trim();
+      const price = numeric(priceText);
+      const normCode = norm(code);
+      if(!normCode || !priceText || !Number.isFinite(price) || price < 0) continue;
+      const ptOz = numeric(row[ptCol]) || 0;
+      const pdOz = numeric(row[pdCol]) || 0;
+      const rhOz = numeric(row[rhCol]) || 0;
+      const item = {code, price, normCode, ptOz, pdOz, rhOz};
+      nextRows.push(item);
+      if(!nextExactMap.has(normCode)) nextExactMap.set(normCode, item);
+    }
+    if(!nextRows.length) throw new Error("No valid converter prices found in the workbook.");
 
     priceRows = nextRows;
     exactPriceMap = nextExactMap;
