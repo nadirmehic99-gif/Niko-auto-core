@@ -111,7 +111,7 @@ footer{text-align:center;margin-top:30px}.phone-link{color:var(--gold);font-weig
       <input id="searchInput" placeholder="TYPE CONVERTER CODE..." autocomplete="off" />
       <button onclick="searchCode()">Search</button>
     </div>
-    <p id="status" class="status">Loading NIKO_Master_PPM_Catalogue.xlsx...</p>
+    <p id="status" class="status">Loading Live_Market_Price.xlsx...</p>
     <div id="result" class="result">Type converter code to search.</div>
     <div class="manual-add">
       <input id="manualCodeInput" placeholder="EXTRA CODE TO ORDER" autocomplete="off" />
@@ -278,22 +278,8 @@ function sendAccessRequest(){
     "Phone: " + (phone || "Not provided"), "",
     "Please send my login information to the email address above.", "", "Thank you."
   ].join("\n");
-  // Android WebView-safe request: copy the completed request instead of launching mailto:.
-  // This prevents the app from crashing when no compatible email handler is available.
-  const requestText = subject + "\n\n" + body;
-  const finishRequest = () => {
-    msg.innerHTML = '<span style="color:var(--green);font-weight:800">Request ready. Please call or text Niko Auto Core USA at (469) 422-2777 and paste the copied request.</span>';
-  };
-
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(requestText).then(finishRequest).catch(() => {
-      window.prompt("Copy your login access request:", requestText);
-      finishRequest();
-    });
-  }else{
-    window.prompt("Copy your login access request:", requestText);
-    finishRequest();
-  }
+  msg.textContent = "Opening your email app...";
+  window.location.href = "mailto:nikoautocore2@gmail.com?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(body);
 }
 
 async function login(){
@@ -379,7 +365,7 @@ function logout(){
 async function loadExcel(force = false){
   if(priceRows.length && !force) return;
   try{
-    const res = await fetch("NIKO_Master_PPM_Catalogue.xlsx?cache=" + Date.now(), {cache:"no-store"});
+    const res = await fetch("Live_Market_Price.xlsx?cache=" + Date.now(), {cache:"no-store"});
     if(!res.ok) throw new Error("Excel file not found.");
 
     // If the server says the Excel file is unchanged, do not parse it again.
@@ -401,14 +387,18 @@ async function loadExcel(force = false){
 
     const nextRows = [];
     const nextExactMap = new Map();
-    // Master catalogue headers are on Excel row 7; data begins on row 8.
-    for(let r = 7; r < rows.length; r++){
+    // Live Market Price: header on row 1; data begins on row 2.
+    // A: code, B: price, C-E: estimated Pt/Pd/Rh troy ounces.
+    if (!rows.length || ["Code", "Current_Price", "Pt_toz_Est", "Pd_toz_Est", "Rh_toz_Est"].some((h,i) => String(rows[0][i] ?? "").trim() !== h)) {
+      throw new Error("Unexpected price catalogue format. Use the five-column Live Market Price export.");
+    }
+    for(let r = 1; r < rows.length; r++){
       const row = rows[r] || [];
-      const code = String(row[0] ?? "").trim();   // Column A
-      const price = String(row[10] ?? "").trim(); // Column K: Live Value ($)
-      const ptOz = Number(String(row[7] ?? "").replace(/,/g,"")) || 0;  // Column H
-      const pdOz = Number(String(row[8] ?? "").replace(/,/g,"")) || 0;  // Column I
-      const rhOz = Number(String(row[9] ?? "").replace(/,/g,"")) || 0;  // Column J
+      const code = String(row[0] ?? "").trim();
+      const price = String(row[1] ?? "").trim();
+      const ptOz = Number(String(row[2] ?? "").replace(/,/g,"")) || 0;
+      const pdOz = Number(String(row[3] ?? "").replace(/,/g,"")) || 0;
+      const rhOz = Number(String(row[4] ?? "").replace(/,/g,"")) || 0;
       if(code && price && code.toLowerCase() !== "serial code"){
         const normCode = norm(code);
         const item = {code, price, normCode, ptOz, pdOz, rhOz};
@@ -426,7 +416,7 @@ async function loadExcel(force = false){
       `Ready: ${priceRows.length.toLocaleString()} prices loaded.`;
   }catch(e){
     document.getElementById("status").textContent =
-      "Could not load NIKO_Master_PPM_Catalogue.xlsx. Make sure file name is exact.";
+      "Could not load Live_Market_Price.xlsx. Make sure file name is exact.";
     document.getElementById("result").innerHTML = `<span class="small">${e.message}</span>`;
   }
 }
